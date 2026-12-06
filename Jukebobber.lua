@@ -43,8 +43,8 @@ local BUILTIN_SOUNDS = {
 local EVENTS = {
     { key = "landed",      label = "Cast landed in water",              default = "VidF Ping 01" },
     { key = "badcast",     label = "Cast did not land",                 default = "Error Futuristic" },
-    { key = "looted",      label = "Fish looted",                       default = "RD Clap Short" },
-    { key = "escaped",     label = "Fish got away",                     default = "JHO Breath" },
+    { key = "looted",      label = "Fish looted",                       default = "RD Wood" },
+    { key = "escaped",     label = "Fish got away",                     default = "Error Futuristic" },
     { key = "nofish",      label = "No fish hooked (reeled too early)", default = "Halt Futuristic" },
     { key = "lureexpired", label = "Lure expired",                      default = "Rising Futuristic" },
 }
@@ -129,9 +129,23 @@ local function LSM()
 end
 
 -- Sound name -> file path (string) or sound kit id (number).
--- Lookup order: bundled sounds, Jukebobber_UserSounds addon, LibSharedMedia, Blizzard SOUNDKIT.
+-- Lookup order: bundled sounds, saved userSounds (JukebobberDB), Jukebobber_UserSounds addon, LibSharedMedia, Blizzard SOUNDKIT.
+local USER_SOUNDS_PATH = "Interface\\AddOns\\Jukebobber_UserSounds\\"
+
+local function NormalizeUserSoundPath(path)
+    if type(path) ~= "string" then return nil end
+    path = strtrim(path):gsub("/", "\\")
+    if path == "" then return nil end
+    if not path:find("\\", 1, true) then
+        path = USER_SOUNDS_PATH .. path
+    end
+    return path
+end
+
 local function ResolveSound(key)
-    local custom = CUSTOM_SOUNDS[key] or (JukebobberUserSounds and JukebobberUserSounds[key])
+    local custom = CUSTOM_SOUNDS[key]
+        or (db and db.userSounds and db.userSounds[key])
+        or (JukebobberUserSounds and JukebobberUserSounds[key])
     if custom then return custom end
     local lsm = LSM()
     if lsm and lsm:IsValid("sound", key) then return lsm:Fetch("sound", key) end
@@ -192,7 +206,15 @@ local function GetSoundList()
     end
 
     AppendGroup("__SEP_EXTRA__", CUSTOM_SOUNDS, false)
-    AppendGroup("__SEP_CUSTOM__", JukebobberUserSounds, false)
+
+    local userSounds = {}
+    if JukebobberUserSounds then
+        for k, v in pairs(JukebobberUserSounds) do userSounds[k] = v end
+    end
+    if db and db.userSounds then
+        for k, v in pairs(db.userSounds) do userSounds[k] = v end
+    end
+    AppendGroup("__SEP_CUSTOM__", userSounds, false)
 
     local lsm = LSM()
     if lsm then
@@ -705,6 +727,7 @@ local function BuildFloatingBar()
     lureBtn = CreateSquareButton(bar, 34, true)
     lureBtn:SetPoint("LEFT", poleBtn, "RIGHT", 6, 0)
     lureBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    lureBtn:SetAttribute("useOnKeyDown", false)
     lureBtn:RegisterForDrag("LeftButton")
 
     local glow = CreateFrame("Frame", nil, lureBtn)
@@ -1027,18 +1050,30 @@ local function GetAuctionPrice(itemID, link)
     end
 end
 
-local function FormatMoney(copper)
+local function FormatMoney(copper, color)
     if not copper or copper <= 0 then
-        return "|cff8888880|r|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:0:0|t"
+        return "|cff7777770|r|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:0:0|t"
     end
+    local cPrefix = color or ""
+    local cSuffix = color and "|r" or ""
     copper = math.floor(copper)
     local g = math.floor(copper / 10000)
     local s = math.floor((copper % 10000) / 100)
     local c = copper % 100
     local out = ""
-    if g > 0 then out = out .. g .. "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:0:0|t " end
-    if s > 0 or g > 0 then out = out .. s .. "|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:0:0|t " end
-    out = out .. c .. "|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:0:0|t"
+    if g > 0 then out = out .. cPrefix .. g .. cSuffix .. "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:0:0|t " end
+    if s > 0 or g > 0 then out = out .. cPrefix .. s .. cSuffix .. "|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:0:0|t " end
+    out = out .. cPrefix .. c .. cSuffix .. "|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:0:0|t"
+    return out
+end
+
+local function FormatPriceLine(vendorUnit, ahUnit, count, hasAH)
+    local labelColor = "|cff888888"
+    local numColor = "|cffb0b0b0"
+    local out = labelColor .. "Vendor|r " .. FormatMoney(vendorUnit and vendorUnit * count, numColor)
+    if hasAH then
+        out = out .. "  |cff555555|||r  " .. labelColor .. "AH|r " .. FormatMoney(ahUnit and ahUnit * count, numColor)
+    end
     return out
 end
 
@@ -1050,6 +1085,10 @@ local function SaveStatsPosition()
     local point, _, relPoint, x, y = statsFrame:GetPoint(1)
     if point then
         db.statsPos = { point = point, relPoint = relPoint, x = x, y = y }
+    end
+    local w, h = statsFrame:GetSize()
+    if w and h then
+        db.statsSize = { w = math.floor(w + 0.5), h = math.floor(h + 0.5) }
     end
 end
 
@@ -1096,18 +1135,17 @@ UpdateStatsFrame = function(forceShow)
         local a = GetAuctionPrice(itemID, entry.link)
         if v then lureVendorTotal = lureVendorTotal + v * entry.count end
         if a then lureAHTotal = lureAHTotal + a * entry.count end
-        local name = entry.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID))
+        local name = entry.link or entry.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID))
             or (GetItemInfo and GetItemInfo(itemID)) or ("Item " .. itemID)
-        local priceStr = "Vendor " .. FormatMoney(v and v * entry.count)
-        if hasAH then priceStr = priceStr .. "  |  AH " .. FormatMoney(a and a * entry.count) end
-        lureLines[#lureLines + 1] = string.format("%dx %s\n   %s", entry.count, name, priceStr)
+        local priceStr = FormatPriceLine(v, a, entry.count, hasAH)
+        lureLines[#lureLines + 1] = string.format("|cffffd100%dx|r |cffffffff%s|r\n   %s", entry.count, name, priceStr)
     end
     table.sort(lureLines)
 
-    statsFrame.luresHeader:SetText(string.format("|cffffd100Lures Used (%d)|r  Vendor %s%s",
+    statsFrame.luresHeader:SetText(string.format("|cffffd100Lures Used (%d)|r  |cff999999Vendor|r %s%s",
         lureCountTotal,
-        FormatMoney(lureVendorTotal),
-        hasAH and ("  |  AH " .. FormatMoney(lureAHTotal)) or ""))
+        FormatMoney(lureVendorTotal, "|cffcccccc"),
+        hasAH and ("  |cff555555|||r  |cff999999AH|r " .. FormatMoney(lureAHTotal, "|cffcccccc")) or ""))
     statsFrame.luresBody:SetText(#lureLines > 0 and table.concat(lureLines, "\n") or "|cff888888None used yet.|r")
 
     local fishVendorTotal, fishAHTotal, fishCountTotal = 0, 0, 0
@@ -1131,12 +1169,11 @@ UpdateStatsFrame = function(forceShow)
         if v then fishVendorTotal = fishVendorTotal + v * entry.count end
         if a then fishAHTotal = fishAHTotal + a * entry.count end
         local label = entry.link or entry.name or ("Item " .. item.id)
-        local priceStr = "Vendor " .. FormatMoney(v and v * entry.count)
-        if hasAH then priceStr = priceStr .. "  |  AH " .. FormatMoney(a and a * entry.count) end
+        local priceStr = FormatPriceLine(v, a, entry.count, hasAH)
 
         local row = statsFrame.fishRows[idx]
         if not row then
-            row = CreateFrame("Frame", nil, statsFrame)
+            row = CreateFrame("Frame", nil, statsFrame.fishScrollChild)
             row:EnableMouse(true)
             row:SetHeight(24)
 
@@ -1167,44 +1204,51 @@ UpdateStatsFrame = function(forceShow)
 
         row.itemID = item.id
         row.itemLink = entry.link
-        row.text:SetText(string.format("%dx %s\n   %s", entry.count, label, priceStr))
+        row.text:SetText(string.format("|cffffd100%dx|r |cffffffff%s|r\n   %s", entry.count, label, priceStr))
         local rowH = math.max(22, row.text:GetStringHeight() + 4)
         row:SetHeight(rowH)
         row:ClearAllPoints()
         if idx == 1 then
-            row:SetPoint("TOPLEFT", statsFrame.fishHeader, "BOTTOMLEFT", 6, -3)
+            row:SetPoint("TOPLEFT", statsFrame.fishScrollChild, "TOPLEFT", 6, -2)
         else
             row:SetPoint("TOPLEFT", statsFrame.fishRows[idx - 1], "BOTTOMLEFT", 0, -2)
         end
-        row:SetPoint("RIGHT", statsFrame, "RIGHT", -10, 0)
+        row:SetPoint("RIGHT", statsFrame.fishScrollChild, "RIGHT", -4, 0)
         row:Show()
         fishRowsHeight = fishRowsHeight + rowH + 2
     end
 
-    statsFrame.fishHeader:SetText(string.format("|cffffd100Fish / Loot (%d)|r  Vendor %s%s",
+    statsFrame.fishHeader:SetText(string.format("|cffffd100Fish / Loot (%d)|r  |cff999999Vendor|r %s%s",
         fishCountTotal,
-        FormatMoney(fishVendorTotal),
-        hasAH and ("  |  AH " .. FormatMoney(fishAHTotal)) or ""))
+        FormatMoney(fishVendorTotal, "|cffcccccc"),
+        hasAH and ("  |cff555555|||r  |cff999999AH|r " .. FormatMoney(fishAHTotal, "|cffcccccc")) or ""))
     if #sortedItems == 0 then
         statsFrame.fishEmpty:Show()
-        fishRowsHeight = statsFrame.fishEmpty:GetStringHeight() + 4
+        fishRowsHeight = statsFrame.fishEmpty:GetStringHeight() + 6
     else
         statsFrame.fishEmpty:Hide()
     end
 
-    local totalHeight = 62
-        + 16 + statsFrame.castsBody:GetStringHeight() + 14
-        + 16 + statsFrame.outcomesBody:GetStringHeight() + 14
-        + 16 + statsFrame.luresBody:GetStringHeight() + 14
-        + 16 + fishRowsHeight + 14
-    statsFrame:SetHeight(math.min(540, math.max(220, totalHeight)))
+    statsFrame.fishScrollChild:SetHeight(math.max(1, fishRowsHeight + 4))
+    if statsFrame.fishScroll.UpdateScrollChildRect then
+        statsFrame.fishScroll:UpdateScrollChildRect()
+    end
 end
 
 local function BuildStatsFrame()
     if statsFrame then return end
     statsFrame = CreateFrame("Frame", "JukebobberStatsFrame", UIParent)
-    statsFrame:SetSize(330, 300)
+    local initW = (db.statsSize and db.statsSize.w) or 330
+    local initH = (db.statsSize and db.statsSize.h) or 460
+    statsFrame:SetSize(initW, initH)
     statsFrame:SetMovable(true)
+    statsFrame:SetResizable(true)
+    if statsFrame.SetResizeBounds then
+        statsFrame:SetResizeBounds(260, 260, 650, 900)
+    elseif statsFrame.SetMinResize then
+        statsFrame:SetMinResize(260, 260)
+        statsFrame:SetMaxResize(650, 900)
+    end
     statsFrame:EnableMouse(true)
     statsFrame:SetClampedToScreen(true)
     statsFrame:RegisterForDrag("LeftButton")
@@ -1301,13 +1345,52 @@ local function BuildStatsFrame()
     fishHeader:SetJustifyH("LEFT")
     statsFrame.fishHeader = fishHeader
 
-    local fishEmpty = statsFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fishEmpty:SetPoint("TOPLEFT", fishHeader, "BOTTOMLEFT", 6, -3)
-    fishEmpty:SetPoint("RIGHT", -10, 0)
+    local fishScroll = CreateFrame("ScrollFrame", "JukebobberStatsFishScrollFrame", statsFrame, "UIPanelScrollFrameTemplate")
+    fishScroll:SetPoint("TOPLEFT", fishHeader, "BOTTOMLEFT", 0, -4)
+    fishScroll:SetPoint("BOTTOMRIGHT", statsFrame, "BOTTOMRIGHT", -28, 18)
+
+    local fishScrollChild = CreateFrame("Frame", nil, fishScroll)
+    fishScrollChild:SetSize(math.max(100, initW - 38), 1)
+    fishScroll:SetScrollChild(fishScrollChild)
+    statsFrame.fishScroll = fishScroll
+    statsFrame.fishScrollChild = fishScrollChild
+
+    fishScroll:SetScript("OnSizeChanged", function(self, width)
+        fishScrollChild:SetWidth(math.max(100, width))
+        for _, r in ipairs(statsFrame.fishRows) do
+            if r:IsShown() and r.text then
+                local rowH = math.max(22, r.text:GetStringHeight() + 4)
+                r:SetHeight(rowH)
+            end
+        end
+        if self.UpdateScrollChildRect then
+            self:UpdateScrollChildRect()
+        end
+    end)
+
+    local fishEmpty = fishScrollChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fishEmpty:SetPoint("TOPLEFT", fishScrollChild, "TOPLEFT", 6, -3)
+    fishEmpty:SetPoint("RIGHT", fishScrollChild, "RIGHT", -4, 0)
     fishEmpty:SetJustifyH("LEFT")
     fishEmpty:SetText("|cff888888No fish caught yet.|r")
     statsFrame.fishEmpty = fishEmpty
     statsFrame.fishRows = {}
+
+    local resizeBtn = CreateFrame("Button", nil, statsFrame)
+    resizeBtn:SetSize(16, 16)
+    resizeBtn:SetPoint("BOTTOMRIGHT", -2, 2)
+    resizeBtn:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    resizeBtn:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    resizeBtn:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    resizeBtn:SetScript("OnMouseDown", function(_, button)
+        if button == "LeftButton" then
+            statsFrame:StartSizing("BOTTOMRIGHT")
+        end
+    end)
+    resizeBtn:SetScript("OnMouseUp", function()
+        statsFrame:StopMovingOrSizing()
+        SaveStatsPosition()
+    end)
 
     UpdateStatsFrame()
 end
@@ -1326,6 +1409,7 @@ f:SetScript("OnEvent", function(self, event, ...)
         for k, v in pairs(DEFAULTS) do
             if db[k] == nil then db[k] = v end
         end
+        if type(db.userSounds) ~= "table" then db.userSounds = {} end
         self:UnregisterEvent("ADDON_LOADED")
         self:RegisterEvent("PLAYER_LOGIN")
         self:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -1338,6 +1422,7 @@ f:SetScript("OnEvent", function(self, event, ...)
         self:RegisterEvent("LOOT_OPENED")
         self:RegisterEvent("UI_ERROR_MESSAGE")
         self:RegisterEvent("UI_INFO_MESSAGE")
+        self:RegisterEvent("CHAT_MSG_SYSTEM")
         self:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
         self:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
         self:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
@@ -1444,9 +1529,10 @@ f:SetScript("OnEvent", function(self, event, ...)
             Finish("looted")
         end
 
-    elseif event == "UI_ERROR_MESSAGE" or event == "UI_INFO_MESSAGE" then
+    elseif event == "UI_ERROR_MESSAGE" or event == "UI_INFO_MESSAGE" or event == "CHAT_MSG_SYSTEM" then
         local arg1, arg2 = ...
-        local msg = type(arg2) == "string" and arg2 or (type(arg1) == "string" and arg1 or nil)
+        local msg = (event == "CHAT_MSG_SYSTEM") and arg1
+            or (type(arg2) == "string" and arg2 or (type(arg1) == "string" and arg1 or nil))
         if db.debug then Print(event .. ":", tostring(msg)) end
         if not state.channeling and Matches(msg, _G.SPELL_FAILED_NOT_FISHABLE) then
             state.casting = false
@@ -1455,9 +1541,9 @@ f:SetScript("OnEvent", function(self, event, ...)
         end
         local recent = state.channeling or (GetTime() - state.stopTime) < 2
         if not recent or state.outcome then return end
-        if Matches(msg, _G.ERR_FISH_ESCAPED) then
+        if Matches(msg, _G.ERR_FISH_ESCAPED, "Your fish got away!", "Your fish got away.") then
             Finish("escaped")
-        elseif Matches(msg, _G.ERR_FISH_NOT_HOOKED) then
+        elseif Matches(msg, _G.ERR_FISH_NOT_HOOKED, "No fish are hooked.", "No fish are hooked!") then
             Finish("nofish")
         end
     end
@@ -1497,6 +1583,118 @@ local function OpenFeedbackDialog()
     else
         Print("Feedback link:", FEEDBACK_URL)
     end
+end
+
+local function AddUserSound(name, path)
+    if not db then return false end
+    name = strtrim(name or "")
+    local normalized = NormalizeUserSoundPath(path)
+    if name == "" or not normalized then
+        Print("usage: /juke addsound <name> <file_or_path>")
+        return false
+    end
+    if CUSTOM_SOUNDS[name] or IsSeparator(name) or name == "None" then
+        Print("cannot overwrite built-in sound name:", name)
+        return false
+    end
+    db.userSounds[name] = normalized
+    Print("saved custom sound:", name, "->", normalized)
+    return true
+end
+
+local function RemoveUserSound(name)
+    if not db or not db.userSounds then return false end
+    name = strtrim(name or "")
+    if name == "" or not db.userSounds[name] then
+        Print("custom sound not found in saved config:", name)
+        return false
+    end
+    db.userSounds[name] = nil
+    Print("removed custom sound:", name)
+    return true
+end
+
+local addSoundFrame
+local function OpenAddCustomSoundDialog()
+    if not addSoundFrame then
+        addSoundFrame = CreateFrame("Frame", "JukebobberAddSoundFrame", UIParent)
+        addSoundFrame:SetSize(380, 185)
+        addSoundFrame:SetPoint("CENTER")
+        addSoundFrame:SetFrameStrata("DIALOG")
+        addSoundFrame:EnableMouse(true)
+        addSoundFrame:SetMovable(true)
+        addSoundFrame:RegisterForDrag("LeftButton")
+        addSoundFrame:SetScript("OnDragStart", addSoundFrame.StartMoving)
+        addSoundFrame:SetScript("OnDragStop", addSoundFrame.StopMovingOrSizing)
+
+        local bg = addSoundFrame:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.08, 0.08, 0.1, 0.96)
+
+        local border = addSoundFrame:CreateTexture(nil, "BORDER")
+        border:SetPoint("TOPLEFT", -1, 1)
+        border:SetPoint("BOTTOMRIGHT", 1, -1)
+        border:SetColorTexture(0.35, 0.35, 0.4, 0.8)
+        border:SetDrawLayer("BACKGROUND", -1)
+
+        local title = addSoundFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOP", 0, -12)
+        title:SetText("Add Custom Sound")
+
+        local hint = addSoundFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hint:SetPoint("TOP", title, "BOTTOM", 0, -6)
+        hint:SetWidth(350)
+        hint:SetText("Saved to JukebobberDB (persists across addon updates).\nBare filenames load from Interface\\AddOns\\Jukebobber_UserSounds\\")
+
+        local nameLabel = addSoundFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        nameLabel:SetPoint("TOPLEFT", 18, -66)
+        nameLabel:SetText("Sound name:")
+
+        local nameBox = CreateFrame("EditBox", nil, addSoundFrame, "InputBoxTemplate")
+        nameBox:SetSize(230, 22)
+        nameBox:SetPoint("LEFT", nameLabel, "RIGHT", 12, 0)
+        nameBox:SetAutoFocus(false)
+        addSoundFrame.nameBox = nameBox
+
+        local pathLabel = addSoundFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        pathLabel:SetPoint("TOPLEFT", 18, -98)
+        pathLabel:SetText("File or path:")
+
+        local pathBox = CreateFrame("EditBox", nil, addSoundFrame, "InputBoxTemplate")
+        pathBox:SetSize(230, 22)
+        pathBox:SetPoint("LEFT", pathLabel, "RIGHT", 15, 0)
+        pathBox:SetAutoFocus(false)
+        addSoundFrame.pathBox = pathBox
+
+        local saveBtn = CreateFrame("Button", nil, addSoundFrame, "UIPanelButtonTemplate")
+        saveBtn:SetSize(90, 24)
+        saveBtn:SetPoint("BOTTOMRIGHT", addSoundFrame, "BOTTOM", -8, 14)
+        saveBtn:SetText("Save")
+        saveBtn:SetScript("OnClick", function()
+            if AddUserSound(nameBox:GetText(), pathBox:GetText()) then
+                Play(strtrim(nameBox:GetText()), 1.0)
+                addSoundFrame:Hide()
+            end
+        end)
+
+        local cancelBtn = CreateFrame("Button", nil, addSoundFrame, "UIPanelButtonTemplate")
+        cancelBtn:SetSize(90, 24)
+        cancelBtn:SetPoint("BOTTOMLEFT", addSoundFrame, "BOTTOM", 8, 14)
+        cancelBtn:SetText("Cancel")
+        cancelBtn:SetScript("OnClick", function()
+            addSoundFrame:Hide()
+        end)
+
+        nameBox:SetScript("OnTabPressed", function() pathBox:SetFocus() end)
+        pathBox:SetScript("OnTabPressed", function() nameBox:SetFocus() end)
+        nameBox:SetScript("OnEscapePressed", function() addSoundFrame:Hide() end)
+        pathBox:SetScript("OnEscapePressed", function() addSoundFrame:Hide() end)
+        pathBox:SetScript("OnEnterPressed", function() saveBtn:Click() end)
+    end
+    addSoundFrame.nameBox:SetText("")
+    addSoundFrame.pathBox:SetText("")
+    addSoundFrame:Show()
+    addSoundFrame.nameBox:SetFocus()
 end
 
 local function BuildSettings()
@@ -1623,6 +1821,15 @@ local function BuildSettings()
                 )
                 layout:AddInitializer(btnInit)
 
+                local customSoundInit = CreateSettingsButtonInitializer(
+                    "Custom sounds",
+                    "Add Sound",
+                    function() OpenAddCustomSoundDialog() end,
+                    "Register a custom .ogg or .mp3 sound in your SavedVariables config (persists across addon updates). Or use /juke addsound <name> <file_or_path>.",
+                    true
+                )
+                layout:AddInitializer(customSoundInit)
+
                 local feedbackInit = CreateSettingsButtonInitializer(
                     "Feature requests & bug reports",
                     "Copy Link",
@@ -1713,6 +1920,37 @@ SlashCmdList["JUKEBOBBER"] = function(input)
         else
             Print("settings panel unavailable")
         end
+    elseif cmd == "addsound" then
+        local s = strtrim(arg or "")
+        local name, path = s:match('^"([^"]+)"%s+(.+)$')
+        if not name then
+            name, path = s:match("^'([^']+)'%s+(.+)$")
+        end
+        if not name then
+            name, path = strsplit(" ", s, 2)
+        end
+        AddUserSound(name, path)
+    elseif cmd == "delsound" then
+        RemoveUserSound(arg)
+    elseif cmd == "sounds" then
+        local count = 0
+        if db and db.userSounds then
+            for name, path in pairs(db.userSounds) do
+                count = count + 1
+                Print("saved:", name, "->", path)
+            end
+        end
+        if JukebobberUserSounds then
+            for name, path in pairs(JukebobberUserSounds) do
+                if not (db and db.userSounds and db.userSounds[name]) then
+                    count = count + 1
+                    Print("addon:", name, "->", path)
+                end
+            end
+        end
+        if count == 0 then
+            Print("no custom user sounds registered. Use /juke addsound <name> <file_or_path>")
+        end
     elseif cmd == "feedback" or cmd == "bug" then
         OpenFeedbackDialog()
     elseif cmd == "debug" then
@@ -1725,7 +1963,7 @@ SlashCmdList["JUKEBOBBER"] = function(input)
         if category then
             Settings.OpenToCategory(category:GetID())
         else
-            Print("commands: /juke test <event>, /juke duck on|off, /juke bar, /juke pole <name|auto>, /juke key <KEY|clear>, /juke debug, /juke restore")
+            Print("commands: /juke test <event>, /juke duck on|off, /juke bar, /juke pole <name|auto>, /juke key <KEY|clear>, /juke addsound <name> <file>, /juke delsound <name>, /juke sounds, /juke debug, /juke restore")
         end
     end
 end

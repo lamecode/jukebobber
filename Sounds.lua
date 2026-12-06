@@ -1,15 +1,19 @@
 -- Your own sounds for Jukebobber.
 --
--- 1. Put .ogg or .mp3 files in the "CustomSounds" folder inside Jukebobber.
--- 2. Add one line per file below: ["Name shown in the dropdown"] = PATH .. "file.ogg".
--- 3. Fully restart WoW (new files are NOT picked up by /reload).
+-- Recommended (survives addon updates):
+-- 1. Put .ogg or .mp3 files in Interface\AddOns\Jukebobber_UserSounds\
+-- 2. Register them in-game via Settings -> Custom sounds -> Add Sound,
+--    or /juke addsound "My airhorn" airhorn.ogg
+--    (Saved to WTF\Account\<Account>\SavedVariables\Jukebobber.lua)
+-- 3. Fully restart WoW after adding new audio files (new files are NOT picked up by /reload).
 --
--- Keep sounds short (a few seconds). Names must be unique.
+-- Alternative: move Jukebobber_UserSounds.toc and Sounds.lua into
+-- Interface\AddOns\Jukebobber_UserSounds\ and add entries below.
 
 JukebobberUserSounds = JukebobberUserSounds or {}
 
-local PATH = "Interface\\AddOns\\Jukebobber\\CustomSounds\\"
+local PATH = "Interface\\AddOns\\Jukebobber_UserSounds\\"
 
--- Examples (remove the leading -- and put matching files in the sounds folder):
+-- Examples (remove the leading -- and put matching files in Jukebobber_UserSounds):
 -- JukebobberUserSounds["My airhorn"]  = PATH .. "airhorn.ogg"
 -- JukebobberUserSounds["Sad trombone"] = PATH .. "trombone.mp3"
