@@ -1,7 +1,7 @@
 ## Interface: 16001, 120107
 ## Title: Jukebobber UserSounds
 ## Notes: Your own sounds for Jukebobber. Edit Sounds.lua and drop files in the sounds folder.
-## Author: You
+## Author: lamecode
 ## Version: 1.0.3
 ## Category: Professions
 
