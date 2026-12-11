@@ -560,8 +560,6 @@ end
 
 local function UpdateBar()
     if not bar or not db then return end
-    bar:SetScale(db.barScale or 1.0)
-    if db.showBar then bar:Show() else bar:Hide() end
 
     -- Pole button visuals
     local pole = ResolveTargetPole()
@@ -630,6 +628,9 @@ local function UpdateBar()
         return
     end
     pendingBarUpdate = false
+
+    bar:SetScale(db.barScale or 1.0)
+    if db.showBar then bar:Show() else bar:Hide() end
 
     if equipped and not lureActive and bestLure then
         lureBtn:SetAttribute("type1", "macro")

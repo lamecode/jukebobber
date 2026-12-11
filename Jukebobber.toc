@@ -2,7 +2,7 @@
 ## Title: Jukebobber
 ## Notes: Plays sounds for fishing events (cast landed/failed, fish looted, fish got away, no fish hooked) and can mute other volume channels while your line is in the water.
 ## Author: lamecode
-## Version: 1.0.4
+## Version: 1.0.5
 ## SavedVariables: JukebobberDB
 ## OptionalDeps: LibSharedMedia-3.0, Jukebobber_UserSounds
 ## Category: Professions
