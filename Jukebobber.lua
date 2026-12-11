@@ -1985,3 +1985,29 @@ init:SetScript("OnEvent", function()
         end)
     end
 end)
+
+function Jukebobber_OnAddonCompartmentClick(_, buttonName)
+    if IsShiftKeyDown() then
+        db.statsEnabled = not db.statsEnabled
+        if UpdateStatsFrame then UpdateStatsFrame(true) end
+        Print("statistics:", db.statsEnabled and "enabled" or "disabled")
+    elseif buttonName == "RightButton" then
+        SlashCmdList["JUKEBOBBER"]("")
+    else
+        db.showBar = not db.showBar
+        UpdateBar()
+    end
+end
+
+function Jukebobber_OnAddonCompartmentEnter(_, menuButtonFrame)
+    GameTooltip:SetOwner(menuButtonFrame, "ANCHOR_LEFT")
+    GameTooltip:SetText("Jukebobber")
+    GameTooltip:AddLine("Left-Click: Toggle floating Pole & Lure bar", 1, 1, 1)
+    GameTooltip:AddLine("Right-Click: Open settings", 1, 1, 1)
+    GameTooltip:AddLine("Shift-Click: Toggle statistics", 1, 1, 1)
+    GameTooltip:Show()
+end
+
+function Jukebobber_OnAddonCompartmentLeave()
+    GameTooltip:Hide()
+end
